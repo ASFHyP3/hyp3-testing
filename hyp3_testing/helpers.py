@@ -50,26 +50,30 @@ def find_products(directory: Path, pattern: str = '*.zip') -> dict:
     return products
 
 
+def _normalize_product_path(path: str, product_name: str) -> str:
+    # The job hash can also occur in the acquisition date. Match the full product name instead.
+    base, separator, _ = product_name.rpartition('_')
+    normalized = f'{base}{separator}HASH'
+    return '/'.join(
+        part.replace(product_name, normalized, 1)
+        if part == product_name or part.startswith((f'{product_name}_', f'{product_name}.'))
+        else part
+        for part in path.split('/')
+    )
+
+
 def find_files_in_products(main_dir: Path, develop_dir: Path, pattern: str = '*.tif') -> list[tuple[Path, Path]]:
-    main_base_path = main_dir.parent
-    main_hash = main_dir.name.split('_')[-1]
+    def index_files(directory: Path) -> dict[str, Path]:
+        files = {}
+        for filename in glob(str(directory / pattern)):
+            path = Path(filename)
+            relative_path = path.relative_to(directory.parent).as_posix()
+            files[_normalize_product_path(relative_path, directory.name)] = path
+        return files
 
-    develop_base_path = develop_dir.parent
-    develop_hash = develop_dir.name.split('_')[-1]
-
-    main_set = {Path(f.replace(main_hash, 'HASH')).relative_to(main_base_path) for f in glob(str(main_dir / pattern))}
-    develop_set = {
-        Path(f.replace(develop_hash, 'HASH')).relative_to(develop_base_path) for f in glob(str(develop_dir / pattern))
-    }
-
-    comparison_set = main_set & develop_set
-
-    comparison_files = [
-        (main_base_path / str(f).replace('HASH', main_hash), develop_base_path / str(f).replace('HASH', develop_hash))
-        for f in sorted(comparison_set)
-    ]
-
-    return comparison_files
+    main_files = index_files(main_dir)
+    develop_files = index_files(develop_dir)
+    return [(main_files[key], develop_files[key]) for key in sorted(main_files.keys() & develop_files.keys())]
 
 
 def clarify_xr_message(message: str, left: str = 'reference', right: str = 'secondary'):
@@ -94,8 +98,7 @@ def determine_product_files(job_instance):
 
     product_name = files[0].filename.rstrip('/')
 
-    hash_name = product_name.split('_')[-1]
-    files_normalized = {f.filename.replace(hash_name, 'HASH') for f in files if not f.is_dir()}
+    files_normalized = {_normalize_product_path(f.filename, product_name) for f in files if not f.is_dir()}
 
     return product_name, files_normalized
 
